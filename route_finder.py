@@ -6,6 +6,8 @@ Click a node to set the start, click another to set the goal: the route is found
 right away. Clicking again starts over from the clicked node. Right-click a node to
 make it the goal. You can also pick Start/Goal from the lists on the right.
 
+Buildings can be the start or the goal, but a route never passes *through* a building.
+
 Search: breadth-first search with relaxation. Nodes are explored level by level from
 a FIFO queue; whenever a cheaper way to reach a node is found, the node is queued again
 so the improvement spreads. The result is the cheapest (fastest) route, not just the
@@ -60,6 +62,9 @@ def bfs_shortest_path(m: WeightedMap, start: int, goal: int, weights: dict[int, 
     cheaper path than before, its cost and parent are updated and it is queued again so
     its neighbours get the improvement too. When the queue empties, every cost is final.
 
+    Buildings are endpoints only: a route may start or end at one, but never passes
+    through one, so building nodes other than `goal` are never entered.
+
     `weights` maps edge id -> cost. Negative weights are allowed, but a cycle with a
     negative total (any negative edge in an undirected map is one: go back and forth)
     makes "cheapest" meaningless; that is detected and reported instead of looping.
@@ -91,6 +96,8 @@ def bfs_shortest_path(m: WeightedMap, start: int, goal: int, weights: dict[int, 
         if trace is not None:
             trace.append(("visit", u))
         for v, e in adj[u]:
+            if m.nodes[v].building and v != goal:    # can't walk through a building
+                continue
             stats["edges_checked"] += 1
             new_cost = cost[u] + weights[e.id]
             improved = new_cost < cost.get(v, math.inf)
@@ -539,7 +546,8 @@ class RouteFinder(MapViewMixin, tk.Tk):
             return
         names = self.map.nodes
         if r.path is None:
-            msg = r.note or f"No route from {names[self.start].name} to {names[self.goal].name}."
+            msg = r.note or (f"No route from {names[self.start].name} to {names[self.goal].name}"
+                             " (routes can't pass through buildings).")
             self.summary.config(text=msg, foreground=ROUTE["goal"])
         else:
             route = " → ".join(names[n].name for n in r.path)

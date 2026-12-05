@@ -6,6 +6,7 @@
     "opacity": 0.35,
     "scale": 1.837
   },
+  "dot_scale": 0.3,
   "nodes": [
     {
       "id": 1,
@@ -860,7 +861,642 @@
       "x": 551.1494456018501,
       "y": 459.26216774529667,
       "building": true
+    },
+    {
+      "id": 128,
+      "name": "CM",
+      "x": 508.0682614583331,
+      "y": 415.7918453157566,
+      "building": false
+    },
+    {
+      "id": 129,
+      "name": "CN",
+      "x": 492.5127605560659,
+      "y": 386.5855987237448,
+      "building": false
+    },
+    {
+      "id": 130,
+      "name": "West Village A",
+      "x": 193.9706180186417,
+      "y": 530.7114342470906,
+      "building": true
+    },
+    {
+      "id": 131,
+      "name": "West Village B",
+      "x": 272.2591941470573,
+      "y": 558.4733406756068,
+      "building": true
+    },
+    {
+      "id": 132,
+      "name": "West Village C",
+      "x": 198.9677611757746,
+      "y": 614.5523916612094,
+      "building": true
+    },
+    {
+      "id": 133,
+      "name": "West Village E",
+      "x": 235.61347766141594,
+      "y": 680.6257289610779,
+      "building": true
+    },
+    {
+      "id": 134,
+      "name": "West Village G",
+      "x": 340.3885782370217,
+      "y": 491.61475785240776,
+      "building": true
+    },
+    {
+      "id": 137,
+      "name": "Willis Hall",
+      "x": 357.2775340128095,
+      "y": 559.170580955559,
+      "building": true
+    },
+    {
+      "id": 138,
+      "name": "Forsyth Hall",
+      "x": 514.9186548976846,
+      "y": 561.5980319089194,
+      "building": true
+    },
+    {
+      "id": 139,
+      "name": "Churchill Hall",
+      "x": 584.4441249099687,
+      "y": 569.3230841325066,
+      "building": true
+    },
+    {
+      "id": 140,
+      "name": "Dana Research Center",
+      "x": 505.26233961820077,
+      "y": 627.2609758094098,
+      "building": true
+    },
+    {
+      "id": 141,
+      "name": "Cullinane Hall",
+      "x": 833.9521439360124,
+      "y": 524.2108692851521,
+      "building": true
     }
   ],
-  "edges": []
+  "edges": [
+    {
+      "id": 0,
+      "src": 134,
+      "dst": 22,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 1,
+      "src": 20,
+      "dst": 104,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 2,
+      "src": 22,
+      "dst": 103,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 3,
+      "src": 37,
+      "dst": 102,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 4,
+      "src": 46,
+      "dst": 101,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 5,
+      "src": 137,
+      "dst": 23,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 6,
+      "src": 41,
+      "dst": 100,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 7,
+      "src": 44,
+      "dst": 98,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 8,
+      "src": 23,
+      "dst": 97,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 9,
+      "src": 31,
+      "dst": 99,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 10,
+      "src": 26,
+      "dst": 133,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 11,
+      "src": 96,
+      "dst": 8,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 12,
+      "src": 25,
+      "dst": 95,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 13,
+      "src": 11,
+      "dst": 131,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 14,
+      "src": 14,
+      "dst": 131,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 15,
+      "src": 130,
+      "dst": 3,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 16,
+      "src": 2,
+      "dst": 130,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 17,
+      "src": 6,
+      "dst": 132,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 18,
+      "src": 29,
+      "dst": 105,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 19,
+      "src": 34,
+      "dst": 106,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 20,
+      "src": 35,
+      "dst": 106,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 21,
+      "src": 94,
+      "dst": 107,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 22,
+      "src": 90,
+      "dst": 108,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 23,
+      "src": 89,
+      "dst": 107,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 24,
+      "src": 48,
+      "dst": 109,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 25,
+      "src": 50,
+      "dst": 111,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 26,
+      "src": 50,
+      "dst": 110,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 27,
+      "src": 140,
+      "dst": 42,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 28,
+      "src": 56,
+      "dst": 138,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 29,
+      "src": 57,
+      "dst": 139,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 30,
+      "src": 60,
+      "dst": 115,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 31,
+      "src": 71,
+      "dst": 112,
+      "kind": "fixed",
+      "weight": 3.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 32,
+      "src": 72,
+      "dst": 112,
+      "kind": "fixed",
+      "weight": 3.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 33,
+      "src": 69,
+      "dst": 113,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 34,
+      "src": 113,
+      "dst": 112,
+      "kind": "fixed",
+      "weight": 10.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 35,
+      "src": 66,
+      "dst": 114,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 36,
+      "src": 67,
+      "dst": 116,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 37,
+      "src": 81,
+      "dst": 117,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 38,
+      "src": 61,
+      "dst": 127,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 39,
+      "src": 128,
+      "dst": 127,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 40,
+      "src": 119,
+      "dst": 118,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 41,
+      "src": 81,
+      "dst": 120,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 42,
+      "src": 119,
+      "dst": 141,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 43,
+      "src": 80,
+      "dst": 122,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 44,
+      "src": 78,
+      "dst": 121,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 45,
+      "src": 82,
+      "dst": 123,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 46,
+      "src": 88,
+      "dst": 124,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 47,
+      "src": 85,
+      "dst": 124,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 48,
+      "src": 84,
+      "dst": 125,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    },
+    {
+      "id": 49,
+      "src": 85,
+      "dst": 126,
+      "kind": "fixed",
+      "weight": 0.0,
+      "low": 0.0,
+      "high": 0.0,
+      "p_high": 0.0,
+      "points": []
+    }
+  ]
 }
