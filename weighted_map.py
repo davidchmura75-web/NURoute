@@ -7,6 +7,7 @@ it takes the `high` value with probability `p_high`, otherwise `low`.
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 from dataclasses import asdict, dataclass, field
@@ -74,6 +75,7 @@ class WeightedMap:
     bg_opacity: float = 0.35        # 0 = invisible, 1 = fully opaque
     bg_scale: float = 1.0           # image zoom factor
     dot_scale: float = 1.0          # size multiplier for drawn nodes/buildings
+    length_ratio: float | None = None  # weight per unit of drawn length, for new edges
     nodes: dict[int, Node] = field(default_factory=dict)
     edges: dict[int, Edge] = field(default_factory=dict)
     _next_node_id: int = 0
@@ -130,6 +132,15 @@ class WeightedMap:
         self.edges[eid] = edge
         return edge
 
+    def path_length(self, src: int, dst: int, points=()) -> float:
+        """Length of the line src -> waypoints -> dst, in map (world) units."""
+        a, b = self.nodes[src], self.nodes[dst]
+        pts = [(a.x, a.y), *points, (b.x, b.y)]
+        return sum(math.dist(p, q) for p, q in zip(pts, pts[1:]))
+
+    def edge_length(self, e: Edge) -> float:
+        return self.path_length(e.src, e.dst, e.points)
+
     def remove_edge(self, eid: int) -> None:
         self.edges.pop(eid, None)
 
@@ -151,6 +162,7 @@ class WeightedMap:
             "directed": self.directed,
             "background": {"path": bg, "opacity": self.bg_opacity, "scale": self.bg_scale} if bg else None,
             "dot_scale": self.dot_scale,
+            "length_ratio": self.length_ratio,
             "nodes": [asdict(n) for n in self.nodes.values()],
             "edges": [asdict(e) for e in self.edges.values()],
         }
@@ -159,6 +171,8 @@ class WeightedMap:
     def from_dict(cls, data: dict, base_dir: str | None = None) -> "WeightedMap":
         m = cls(directed=bool(data.get("directed", False)))
         m.dot_scale = min(max(float(data.get("dot_scale", 1.0)), 0.1), 3.0)
+        if data.get("length_ratio") is not None:
+            m.length_ratio = float(data["length_ratio"])
         bg = data.get("background")
         if bg and bg.get("path"):
             path = bg["path"]

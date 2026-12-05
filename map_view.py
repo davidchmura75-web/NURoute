@@ -30,6 +30,7 @@ COLORS = {
     "edge": "#555555",
     "edge_prob": "#c0392b",
     "edge_sel": "#f5a623",
+    "edge_pick": "#16a085",
     "label_bg": "#ffffff",
 }
 FILETYPES = [("Map files", "*.json"), ("All files", "*.*")]

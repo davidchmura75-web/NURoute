@@ -11,6 +11,8 @@ Modes (toolbar or keys):
   Draw   (W)  - press on a node, sketch the edge's path, release on another node
                 (drawing between already-connected nodes reshapes that edge)
   Delete (D)  - click a node or edge to delete it
+New edge weights: a fixed toolbar value, or "By length" - right-click an edge whose weight is
+right and choose "Use as length ratio"; new edges then get weight = drawn length x that ratio.
 Right-click any node or edge for a context menu. Delete key removes the selection.
 Zoom: mouse wheel, Ctrl +/-, Ctrl+0 (100%), Ctrl+F (fit). Pan: drag empty space
 (Select mode) or middle-mouse drag (any mode).
@@ -76,15 +78,16 @@ class BackgroundDialog(tk.Toplevel):
 class EdgeDialog(simpledialog.Dialog):
     """Modal dialog to set an edge's weight (fixed or probabilistic)."""
 
-    def __init__(self, parent, title: str, edge: Edge | None = None):
+    def __init__(self, parent, title: str, edge: Edge | None = None, default_weight: float = 1):
         self.edge = edge
+        self.default_weight = default_weight
         self.result: dict | None = None
         super().__init__(parent, title)
 
     def body(self, master):
         e = self.edge
         self.kind = tk.StringVar(value=e.kind if e else FIXED)
-        self.weight = tk.StringVar(value=fmt(e.weight) if e else "1")
+        self.weight = tk.StringVar(value=fmt(e.weight) if e else fmt(self.default_weight))
         self.low = tk.StringVar(value=fmt(e.low) if e else "1")
         self.high = tk.StringVar(value=fmt(e.high) if e else "5")
         self.p_high = tk.StringVar(value=fmt(e.p_high) if e else "0.5")
@@ -171,12 +174,16 @@ class MapEditor(MapViewMixin, tk.Tk):
         # New-edge defaults
         self.default_weight = tk.StringVar(value="1")
         self.ask_weight = tk.BooleanVar(value=False)
+        self.by_length = tk.BooleanVar(value=False)   # new edge weight = length x map.length_ratio
+        self.ratio_picks: list[int] | None = None     # edges picked for the length ratio (None = not picking)
+        self.ratio_btn_text = tk.StringVar(value="Set ratio from edges")
         self.dot_size = tk.IntVar(value=100)   # % of normal node size (saved with the map)
 
         self._build_menu()
         self._build_toolbar()
         self._build_body()
         self._bind_keys()
+        self._update_ratio_ui()
         self.protocol("WM_DELETE_WINDOW", self.on_quit)
 
         if path:
@@ -234,10 +241,6 @@ class MapEditor(MapViewMixin, tk.Tk):
         ttk.Checkbutton(bar, text="Directed", variable=self.directed,
                         command=self._directed_changed).pack(side="left")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Label(bar, text="New edge weight:").pack(side="left")
-        ttk.Entry(bar, textvariable=self.default_weight, width=6).pack(side="left", padx=(4, 6))
-        ttk.Checkbutton(bar, text="Ask each time", variable=self.ask_weight).pack(side="left")
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
         ttk.Label(bar, text="Dot size %:").pack(side="left")
         spin = ttk.Spinbox(bar, from_=10, to=300, increment=10, width=5, textvariable=self.dot_size,
                            command=self._dot_size_changed)
@@ -249,6 +252,20 @@ class MapEditor(MapViewMixin, tk.Tk):
         ttk.Button(bar, text="+", width=3, command=lambda: self.zoom_by(1.25)).pack(side="left", padx=(2, 0))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
         ttk.Button(bar, text="Save As New File...", command=self.on_save_as).pack(side="left")
+
+        # Second row: how new edges get their weight.
+        bar2 = ttk.Frame(self, padding=(6, 0, 6, 4))
+        bar2.pack(side="top", fill="x")
+        ttk.Label(bar2, text="New edge weight:").pack(side="left")
+        self.weight_entry = ttk.Entry(bar2, textvariable=self.default_weight, width=6)
+        self.weight_entry.pack(side="left", padx=(4, 6))
+        ttk.Checkbutton(bar2, text="By length", variable=self.by_length,
+                        command=self._by_length_changed).pack(side="left")
+        self.ratio_label = ttk.Label(bar2, foreground="#666")
+        self.ratio_label.pack(side="left", padx=(4, 0))
+        ttk.Button(bar2, textvariable=self.ratio_btn_text, command=self._ratio_button).pack(side="left", padx=(6, 0))
+        ttk.Separator(bar2, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Checkbutton(bar2, text="Ask each time", variable=self.ask_weight).pack(side="left")
 
     def _build_body(self):
         paned = ttk.PanedWindow(self, orient="horizontal")
@@ -293,6 +310,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         self.bind("<Control-S>", lambda e: self.on_save_as())
         self.bind("<Delete>", lambda e: self.delete_selected())
         self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<Return>", lambda e: self._finish_ratio_pick() if self.ratio_picks is not None else None)
         for seq in ("<Control-equal>", "<Control-plus>", "<Control-KP_Add>"):
             self.bind(seq, lambda e: self.zoom_by(1.25))
         for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
@@ -311,15 +329,22 @@ class MapEditor(MapViewMixin, tk.Tk):
 
     def _mode_changed(self):
         self.pending_src = None
+        self._stop_ratio_pick()
         self._set_cursor()
         self.redraw()
 
     def _set_cursor(self):
+        if self.ratio_picks is not None:
+            self.canvas.config(cursor="target")
+            return
         cursors = {"select": "arrow", "node": "crosshair", "building": "crosshair", "edge": "hand2", "draw": "pencil",
                    "delete": "X_cursor"}
         self.canvas.config(cursor=cursors[self.mode.get()])
 
     def _cancel(self):
+        if self.ratio_picks is not None:
+            self._stop_ratio_pick()
+            self._set_cursor()
         self.pending_src = None
         self.selected = None
         self.redraw()
@@ -350,6 +375,82 @@ class MapEditor(MapViewMixin, tk.Tk):
             self.map.dot_scale = pct / 100
             self._mark_dirty()
 
+    def _update_ratio_ui(self):
+        r = self.map.length_ratio
+        self.ratio_label.config(text=f"(ratio: {r:.4g} per unit of length)" if r
+                                else "(no ratio: right-click an edge > Use as length ratio)")
+        self.weight_entry.state(["disabled"] if self.by_length.get() else ["!disabled"])
+
+    def _by_length_changed(self):
+        if self.by_length.get() and not self.map.length_ratio:
+            messagebox.showinfo("Length ratio",
+                                "Set a ratio first: right-click an edge whose weight is right and choose "
+                                "'Use as length ratio' (or press 'Set ratio from edges').")
+            self.by_length.set(False)
+        self._update_ratio_ui()
+
+    def _use_edge_as_ratio(self, eid):
+        self._set_ratio_from_edges([eid])
+
+    def _set_ratio_from_edges(self, eids) -> bool:
+        """Length ratio = average of (weight / length) over the given edges."""
+        ratios = []
+        for eid in eids:
+            e = self.map.edges.get(eid)
+            if e is None:
+                continue
+            length = self.map.edge_length(e)
+            if length > 0:
+                ratios.append(e.expected() / length)
+        if not ratios:
+            messagebox.showerror("Length ratio", "Pick at least one edge with a non-zero length.")
+            return False
+        self.map.length_ratio = sum(ratios) / len(ratios)
+        self.by_length.set(True)
+        self._update_ratio_ui()
+        self._mark_dirty()
+        if len(ratios) == 1:
+            e = self.map.edges[eids[0]]
+            a, b = self.map.nodes[e.src].name, self.map.nodes[e.dst].name
+            msg = (f"Length ratio from {a}–{b}: weight {fmt(e.expected())} over length "
+                   f"{self.map.edge_length(e):.1f} = {self.map.length_ratio:.4g}.")
+        else:
+            msg = (f"Length ratio = average of {len(ratios)} edges (min {min(ratios):.4g}, "
+                   f"max {max(ratios):.4g}) = {self.map.length_ratio:.4g}.")
+        self.status.config(text=msg + " New edges now use it.")
+        return True
+
+    def _ratio_button(self):
+        if self.ratio_picks is None:
+            self._start_ratio_pick()
+        else:
+            self._finish_ratio_pick()
+
+    def _start_ratio_pick(self):
+        if not self.map.edges:
+            messagebox.showinfo("Length ratio", "Draw an edge with a known weight first, then pick it.")
+            return
+        self.ratio_picks = []
+        self.pending_src = None
+        self.ratio_btn_text.set("Finish (0 picked)")
+        self.canvas.config(cursor="target")
+        self.canvas.focus_set()
+        self.redraw()
+
+    def _finish_ratio_pick(self):
+        picks = self.ratio_picks or []
+        if not picks:
+            self.status.config(text="No edges picked yet. Click edges to add them (Esc to cancel).")
+            return
+        self._stop_ratio_pick()
+        self._set_cursor()
+        if not self._set_ratio_from_edges(picks):
+            self.redraw()
+
+    def _stop_ratio_pick(self):
+        self.ratio_picks = None
+        self.ratio_btn_text.set("Set ratio from edges")
+
     def _mark_dirty(self):
         self.dirty = True
         self.redraw()
@@ -369,7 +470,11 @@ class MapEditor(MapViewMixin, tk.Tk):
                                "Press E (Add Edge), click two nodes to connect them.",
                           justify="center", font=("Segoe UI", 11))
 
+        picks = set(self.ratio_picks or ())
         for e in self.map.edges.values():
+            if e.id in picks:
+                self.draw_edge(e, COLORS["edge_pick"], width=5)
+                continue
             sel = self.selected == ("edge", e.id)
             color = COLORS["edge_sel"] if sel else (COLORS["edge_prob"] if e.is_probabilistic else COLORS["edge"])
             self.draw_edge(e, color, width=4 if sel else 2)
@@ -414,17 +519,34 @@ class MapEditor(MapViewMixin, tk.Tk):
                     "Drawing over an existing edge reshapes it.",
             "delete": "Click a node or edge to delete it.",
         }
+        hint = hints[self.mode.get()]
+        if self.ratio_picks is not None:
+            hint = (f"{len(self.ratio_picks)} edges picked. Click edges to add/remove them; "
+                    "Enter or 'Finish' to average their weight ÷ length. Esc to cancel.")
         n_prob = sum(e.is_probabilistic for e in self.map.edges.values())
         n_bld = sum(n.building for n in self.map.nodes.values())
         self.status.config(text=f"{len(self.map.nodes)} nodes ({n_bld} buildings), {len(self.map.edges)} edges "
                                 f"({n_prob} probabilistic)   |   Zoom {self.zoom:.0%}   |   "
-                                f"{hints[self.mode.get()]}")
+                                f"{hint}")
 
     # ------------------------------------------------------- canvas events
     def on_click(self, event):
         self.canvas.focus_set()
         hit = self.item_at(event.x, event.y)
         mode = self.mode.get()
+
+        if self.ratio_picks is not None:
+            if hit and hit[0] == "edge":
+                eid = hit[1]
+                if eid in self.ratio_picks:
+                    self.ratio_picks.remove(eid)
+                else:
+                    self.ratio_picks.append(eid)
+                self.ratio_btn_text.set(f"Finish ({len(self.ratio_picks)} picked)")
+                self.redraw()
+            else:
+                self.status.config(text="That's not an edge. Click edges to pick them (Enter to finish, Esc to cancel).")
+            return
 
         if mode == "node":
             if hit is None:
@@ -538,6 +660,7 @@ class MapEditor(MapViewMixin, tk.Tk):
                                               setattr(self, "pending_src", hit[1]), self.redraw()))
         else:
             menu.add_command(label="Edit weight / type...", command=lambda: self._edit_edge(hit[1]))
+            menu.add_command(label="Use as length ratio", command=lambda: self._use_edge_as_ratio(hit[1]))
             if self.map.edges[hit[1]].points:
                 menu.add_command(label="Make straight", command=lambda: self._straighten(hit[1]))
             menu.add_command(label="Redraw shape...",
@@ -547,19 +670,24 @@ class MapEditor(MapViewMixin, tk.Tk):
         menu.tk_popup(event.x_root, event.y_root)
 
     # ---------------------------------------------------------- operations
-    def _new_edge_attrs(self, src, dst) -> dict | None:
-        """Weight settings for a new edge: toolbar default, or ask if 'Ask each time' is on."""
+    def _new_edge_attrs(self, src, dst, points=()) -> dict | None:
+        """Weight settings for a new edge: toolbar default or length x ratio; ask if 'Ask each time' is on."""
+        if self.by_length.get() and self.map.length_ratio:
+            weight = round(self.map.path_length(src, dst, points) * self.map.length_ratio, 2)
+        else:
+            try:
+                weight = float(self.default_weight.get())
+            except ValueError:
+                messagebox.showerror("Invalid weight",
+                                     f"'New edge weight' must be a number (got {self.default_weight.get()!r}).")
+                return None
         if self.ask_weight.get():
             a, b = self.map.nodes[src].name, self.map.nodes[dst].name
-            dlg = EdgeDialog(self, f"New edge {a} {'->' if self.map.directed else '--'} {b}")
+            dlg = EdgeDialog(self, f"New edge {a} {'->' if self.map.directed else '--'} {b}",
+                             default_weight=weight)
             return dlg.result
-        # Default: a fixed edge with the toolbar's weight. Double-click it later to change.
-        try:
-            return {"kind": FIXED, "weight": float(self.default_weight.get())}
-        except ValueError:
-            messagebox.showerror("Invalid weight",
-                                 f"'New edge weight' must be a number (got {self.default_weight.get()!r}).")
-            return None
+        # A fixed edge; double-click it later to change.
+        return {"kind": FIXED, "weight": weight}
 
     def _create_edge(self, src, dst, points=None):
         self.pending_src = None
@@ -567,7 +695,7 @@ class MapEditor(MapViewMixin, tk.Tk):
             messagebox.showinfo("Edge exists", "These nodes are already connected in that direction.")
             self.redraw()
             return
-        attrs = self._new_edge_attrs(src, dst)
+        attrs = self._new_edge_attrs(src, dst, points or ())
         if not attrs:
             self.redraw()
             return
@@ -629,6 +757,13 @@ class MapEditor(MapViewMixin, tk.Tk):
 
     def _delete(self, hit):
         kind, ident = hit
+        if self.ratio_picks is not None:
+            if kind == "edge" and ident in self.ratio_picks:
+                self.ratio_picks.remove(ident)
+            elif kind == "node":
+                self.ratio_picks = [i for i in self.ratio_picks
+                                    if ident not in (self.map.edges[i].src, self.map.edges[i].dst)]
+            self.ratio_btn_text.set(f"Finish ({len(self.ratio_picks)} picked)")
         if kind == "node":
             self.map.remove_node(ident)
             if self.pending_src == ident:
@@ -725,6 +860,8 @@ class MapEditor(MapViewMixin, tk.Tk):
         self.pending_src = None
         self.directed.set(new_map.directed)
         self.dot_size.set(round(new_map.dot_scale * 100))
+        self.by_length.set(bool(new_map.length_ratio) and self.by_length.get())
+        self._update_ratio_ui()
         if self.bg_dialog and self.bg_dialog.winfo_exists():
             self.bg_dialog.destroy()
         self._load_background_image()
@@ -743,7 +880,7 @@ class MapEditor(MapViewMixin, tk.Tk):
             old = self.map
             self.map = WeightedMap(directed=old.directed, background=old.background,
                                    bg_opacity=old.bg_opacity, bg_scale=old.bg_scale,
-                                   dot_scale=old.dot_scale)
+                                   dot_scale=old.dot_scale, length_ratio=old.length_ratio)
             self.selected = None
             self.pending_src = None
             self._mark_dirty()
