@@ -18,12 +18,15 @@ except ImportError:  # background images need Pillow: pip install pillow
     Image = ImageTk = None
 
 NODE_R = 18
+BUILDING_R = 28
 COLORS = {
     "bg": "#fafafa",
     "node": "#4a90d9",
     "node_sel": "#f5a623",
     "node_pending": "#7ed321",
     "node_outline": "#1f4e79",
+    "building": "#8e44ad",
+    "building_outline": "#4a235a",
     "edge": "#555555",
     "edge_prob": "#c0392b",
     "edge_sel": "#f5a623",
@@ -31,6 +34,11 @@ COLORS = {
 }
 FILETYPES = [("Map files", "*.json"), ("All files", "*.*")]
 MIN_ZOOM, MAX_ZOOM = 0.05, 20.0
+
+
+def node_fill(n: Node) -> str:
+    """Default (unselected) fill color for a node."""
+    return COLORS["building"] if n.building else COLORS["node"]
 
 
 def _move_toward(p, q, dist):
@@ -104,7 +112,7 @@ class MapViewMixin:
             ys += [0, self.bg_image.height * self.map.bg_scale]
         if not xs:
             return self.reset_view()
-        pad = NODE_R + 30
+        pad = BUILDING_R * self.map.dot_scale + 30
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
         cw, ch = self.canvas.winfo_width(), self.canvas.winfo_height()
         if cw <= 2 * pad or ch <= 2 * pad:
@@ -135,6 +143,10 @@ class MapViewMixin:
         self.redraw()
 
     # --------------------------------------------------------- hit testing
+    def node_radius(self, n: Node) -> float:
+        """On-screen radius of a node, after the map's dot-size setting."""
+        return (BUILDING_R if n.building else NODE_R) * self.map.dot_scale
+
     def item_at(self, x, y):
         """Return ('node', id), ('edge', id) or None for the canvas point."""
         node = edge = None
@@ -153,8 +165,9 @@ class MapViewMixin:
     # ------------------------------------------------------------ drawing
     def _edge_geometry(self, e: Edge):
         """Screen polyline [x0, y0, x1, y1, ...] for the edge, and where to put its label."""
-        ax, ay = self.w2s(self.map.nodes[e.src].x, self.map.nodes[e.src].y)
-        bx, by = self.w2s(self.map.nodes[e.dst].x, self.map.nodes[e.dst].y)
+        na, nb = self.map.nodes[e.src], self.map.nodes[e.dst]
+        ax, ay = self.w2s(na.x, na.y)
+        bx, by = self.w2s(nb.x, nb.y)
         if e.points:
             pts = [(ax, ay)] + [self.w2s(x, y) for x, y in e.points] + [(bx, by)]
         else:
@@ -168,8 +181,8 @@ class MapViewMixin:
             ax, ay, bx, by = ax - uy * off, ay + ux * off, bx - uy * off, by + ux * off
             pts = [(ax, ay), (bx, by)]
         # Trim both ends so the line starts/ends at the node circles.
-        pts[0] = _move_toward(pts[0], pts[1], NODE_R)
-        pts[-1] = _move_toward(pts[-1], pts[-2], NODE_R)
+        pts[0] = _move_toward(pts[0], pts[1], self.node_radius(na))
+        pts[-1] = _move_toward(pts[-1], pts[-2], self.node_radius(nb))
 
         # Label goes at the halfway point along the path, nudged off the line.
         segments = list(itertools.pairwise(pts))
@@ -211,12 +224,32 @@ class MapViewMixin:
                                  fill=COLORS["label_bg"], outline=label_color, tags=(tag,))
         c.tag_lower(box, txt)
 
-    def draw_node(self, n: Node, fill: str, outline: str = COLORS["node_outline"], width: float = 2):
+    def draw_node(self, n: Node, fill: str, outline: str | None = None, width: float = 2):
         tag = f"node:{n.id}"
         x, y = self.w2s(n.x, n.y)
-        self.canvas.create_oval(x - NODE_R, y - NODE_R, x + NODE_R, y + NODE_R,
-                                fill=fill, outline=outline, width=width, tags=(tag,))
-        self.canvas.create_text(x, y, text=n.name, fill="white", font=("Segoe UI", 10, "bold"), tags=(tag,))
+        c = self.canvas
+        s = self.map.dot_scale
+        r = self.node_radius(n)
+        width = max(1, width * min(s, 1))
+        if outline is None:
+            outline = COLORS["building_outline"] if n.building else COLORS["node_outline"]
+        if not n.building:
+            c.create_oval(x - r, y - r, x + r, y + r, fill=fill, outline=outline, width=width, tags=(tag,))
+            if r >= 9:   # too small to fit the name otherwise
+                c.create_text(x, y, text=n.name, fill="white",
+                              font=("Segoe UI", max(6, round(10 * s)), "bold"), tags=(tag,))
+            return
+        # Building: larger circle with a building glyph, full name in a box underneath.
+        c.create_oval(x - r, y - r, x + r, y + r, fill=fill, outline=outline, width=width + 1, tags=(tag,))
+        if r >= 10:
+            c.create_text(x, y, text="🏛", fill="white",
+                          font=("Segoe UI Emoji", max(6, round(14 * s))), tags=(tag,))
+        txt = c.create_text(x, y + r + 10, text=n.name, fill=outline,
+                            font=("Segoe UI", 10, "bold"), tags=(tag,))
+        bx = c.bbox(txt)
+        box = c.create_rectangle(bx[0] - 4, bx[1] - 1, bx[2] + 4, bx[3] + 1,
+                                 fill=COLORS["label_bg"], outline=outline, tags=(tag,))
+        c.tag_lower(box, txt)
 
     # ----------------------------------------------------------- background
     def _background_photo(self):

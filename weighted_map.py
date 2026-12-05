@@ -22,6 +22,7 @@ class Node:
     name: str
     x: float
     y: float
+    building: bool = False   # buildings: drawn larger, in their own color, with a name label
 
 
 @dataclass
@@ -72,16 +73,17 @@ class WeightedMap:
     background: str | None = None   # absolute path to a background image
     bg_opacity: float = 0.35        # 0 = invisible, 1 = fully opaque
     bg_scale: float = 1.0           # image zoom factor
+    dot_scale: float = 1.0          # size multiplier for drawn nodes/buildings
     nodes: dict[int, Node] = field(default_factory=dict)
     edges: dict[int, Edge] = field(default_factory=dict)
     _next_node_id: int = 0
     _next_edge_id: int = 0
 
     # ----- nodes -----
-    def add_node(self, x: float, y: float, name: str | None = None) -> Node:
+    def add_node(self, x: float, y: float, name: str | None = None, building: bool = False) -> Node:
         nid = self._next_node_id
         self._next_node_id += 1
-        node = Node(nid, name or self._default_name(), x, y)
+        node = Node(nid, name or self._default_name(), x, y, building)
         self.nodes[nid] = node
         return node
 
@@ -148,6 +150,7 @@ class WeightedMap:
             "version": FILE_VERSION,
             "directed": self.directed,
             "background": {"path": bg, "opacity": self.bg_opacity, "scale": self.bg_scale} if bg else None,
+            "dot_scale": self.dot_scale,
             "nodes": [asdict(n) for n in self.nodes.values()],
             "edges": [asdict(e) for e in self.edges.values()],
         }
@@ -155,6 +158,7 @@ class WeightedMap:
     @classmethod
     def from_dict(cls, data: dict, base_dir: str | None = None) -> "WeightedMap":
         m = cls(directed=bool(data.get("directed", False)))
+        m.dot_scale = min(max(float(data.get("dot_scale", 1.0)), 0.1), 3.0)
         bg = data.get("background")
         if bg and bg.get("path"):
             path = bg["path"]
@@ -164,7 +168,8 @@ class WeightedMap:
             m.bg_opacity = min(max(float(bg.get("opacity", 0.35)), 0.0), 1.0)
             m.bg_scale = max(float(bg.get("scale", 1.0)), 0.01)
         for nd in data.get("nodes", []):
-            node = Node(int(nd["id"]), str(nd["name"]), float(nd["x"]), float(nd["y"]))
+            node = Node(int(nd["id"]), str(nd["name"]), float(nd["x"]), float(nd["y"]),
+                        bool(nd.get("building", False)))
             m.nodes[node.id] = node
         for ed in data.get("edges", []):
             edge = Edge(

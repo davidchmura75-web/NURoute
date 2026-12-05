@@ -5,6 +5,7 @@ Run:  python map.py [optional_map.json]
 Modes (toolbar or keys):
   Select (S)  - drag nodes, double-click a node to rename / an edge to edit
   Node   (N)  - click empty space to place a node
+  Building (B) - click empty space to place a named building (larger, purple, labelled)
   Edge   (E)  - click a node, then another node, to connect them (fixed weight by default;
                 double-click the edge afterwards to change weight or make it probabilistic)
   Draw   (W)  - press on a node, sketch the edge's path, release on another node
@@ -26,7 +27,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from weighted_map import FIXED, PROBABILISTIC, Edge, WeightedMap, fmt, simplify_path
 
-from map_view import COLORS, FILETYPES, NODE_R, MapViewMixin
+from map_view import COLORS, FILETYPES, MapViewMixin, node_fill
 
 IMAGE_TYPES = [("Images", "*.png *.jpg *.jpeg *.gif *.bmp *.webp"), ("All files", "*.*")]
 
@@ -170,6 +171,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         # New-edge defaults
         self.default_weight = tk.StringVar(value="1")
         self.ask_weight = tk.BooleanVar(value=False)
+        self.dot_size = tk.IntVar(value=100)   # % of normal node size (saved with the map)
 
         self._build_menu()
         self._build_toolbar()
@@ -223,6 +225,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         bar.pack(side="top", fill="x")
         ttk.Label(bar, text="Mode:").pack(side="left")
         for text, value in [("Select (S)", "select"), ("Add Node (N)", "node"),
+                            ("Add Building (B)", "building"),
                             ("Add Edge (E)", "edge"), ("Draw Edge (W)", "draw"),
                             ("Delete (D)", "delete")]:
             ttk.Radiobutton(bar, text=text, value=value, variable=self.mode,
@@ -234,6 +237,13 @@ class MapEditor(MapViewMixin, tk.Tk):
         ttk.Label(bar, text="New edge weight:").pack(side="left")
         ttk.Entry(bar, textvariable=self.default_weight, width=6).pack(side="left", padx=(4, 6))
         ttk.Checkbutton(bar, text="Ask each time", variable=self.ask_weight).pack(side="left")
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
+        ttk.Label(bar, text="Dot size %:").pack(side="left")
+        spin = ttk.Spinbox(bar, from_=10, to=300, increment=10, width=5, textvariable=self.dot_size,
+                           command=self._dot_size_changed)
+        spin.pack(side="left", padx=(4, 0))
+        spin.bind("<Return>", lambda e: (self._dot_size_changed(), self.canvas.focus_set()))
+        spin.bind("<FocusOut>", lambda e: self._dot_size_changed())
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
         ttk.Button(bar, text="−", width=3, command=lambda: self.zoom_by(0.8)).pack(side="left")
         ttk.Button(bar, text="+", width=3, command=lambda: self.zoom_by(1.25)).pack(side="left", padx=(2, 0))
@@ -289,7 +299,7 @@ class MapEditor(MapViewMixin, tk.Tk):
             self.bind(seq, lambda e: self.zoom_by(0.8))
         self.bind("<Control-0>", lambda e: self.reset_view())
         self.bind("<Control-f>", lambda e: self.fit_view())
-        for key, mode in (("s", "select"), ("n", "node"), ("e", "edge"), ("w", "draw"), ("d", "delete")):
+        for key, mode in (("s", "select"), ("n", "node"), ("b", "building"), ("e", "edge"), ("w", "draw"), ("d", "delete")):
             self.bind(f"<KeyPress-{key}>", lambda e, m=mode: self._set_mode(m))
 
     # ------------------------------------------------------------ helpers
@@ -305,7 +315,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         self.redraw()
 
     def _set_cursor(self):
-        cursors = {"select": "arrow", "node": "crosshair", "edge": "hand2", "draw": "pencil",
+        cursors = {"select": "arrow", "node": "crosshair", "building": "crosshair", "edge": "hand2", "draw": "pencil",
                    "delete": "X_cursor"}
         self.canvas.config(cursor=cursors[self.mode.get()])
 
@@ -329,6 +339,16 @@ class MapEditor(MapViewMixin, tk.Tk):
                 pairs[key] = e
         self.map.directed = new
         self._mark_dirty()
+
+    def _dot_size_changed(self):
+        try:
+            pct = min(max(int(float(self.dot_size.get())), 10), 300)
+        except (ValueError, tk.TclError):
+            pct = round(self.map.dot_scale * 100)
+        self.dot_size.set(pct)
+        if pct / 100 != self.map.dot_scale:
+            self.map.dot_scale = pct / 100
+            self._mark_dirty()
 
     def _mark_dirty(self):
         self.dirty = True
@@ -360,7 +380,7 @@ class MapEditor(MapViewMixin, tk.Tk):
             elif self.selected == ("node", n.id):
                 fill = COLORS["node_sel"]
             else:
-                fill = COLORS["node"]
+                fill = node_fill(n)
             self.draw_node(n, fill)
 
         self._refresh_tree()
@@ -387,6 +407,7 @@ class MapEditor(MapViewMixin, tk.Tk):
             "select": "Drag nodes to move, drag empty space to pan. Double-click a node to rename "
                       "or an edge to change its weight/type.",
             "node": "Click on empty space to add a node.",
+            "building": "Click on empty space to add a building (you'll be asked for its name).",
             "edge": ("Click a second node to connect (Esc to cancel)." if self.pending_src is not None
                      else "Click the first node of the new edge."),
             "draw": "Press on a node, draw the path, release on another node. "
@@ -394,7 +415,8 @@ class MapEditor(MapViewMixin, tk.Tk):
             "delete": "Click a node or edge to delete it.",
         }
         n_prob = sum(e.is_probabilistic for e in self.map.edges.values())
-        self.status.config(text=f"{len(self.map.nodes)} nodes, {len(self.map.edges)} edges "
+        n_bld = sum(n.building for n in self.map.nodes.values())
+        self.status.config(text=f"{len(self.map.nodes)} nodes ({n_bld} buildings), {len(self.map.edges)} edges "
                                 f"({n_prob} probabilistic)   |   Zoom {self.zoom:.0%}   |   "
                                 f"{hints[self.mode.get()]}")
 
@@ -408,6 +430,17 @@ class MapEditor(MapViewMixin, tk.Tk):
             if hit is None:
                 self.map.add_node(*self.s2w(event.x, event.y))
                 self._mark_dirty()
+            elif hit[0] == "node":
+                self._start_drag(hit[1])
+
+        elif mode == "building":
+            if hit is None:
+                x, y = self.s2w(event.x, event.y)
+                name = simpledialog.askstring("New building", "Building name:", parent=self)
+                if name and name.strip():
+                    node = self.map.add_node(x, y, name=name.strip(), building=True)
+                    self.selected = ("node", node.id)
+                    self._mark_dirty()
             elif hit[0] == "node":
                 self._start_drag(hit[1])
 
@@ -497,6 +530,9 @@ class MapEditor(MapViewMixin, tk.Tk):
         menu = tk.Menu(self, tearoff=False)
         if hit[0] == "node":
             menu.add_command(label="Rename...", command=lambda: self._rename_node(hit[1]))
+            is_bld = self.map.nodes[hit[1]].building
+            menu.add_command(label="Make regular point" if is_bld else "Make building",
+                             command=lambda: self._toggle_building(hit[1]))
             menu.add_command(label="Start edge from here",
                              command=lambda: (self.mode.set("edge"), self._mode_changed(),
                                               setattr(self, "pending_src", hit[1]), self.redraw()))
@@ -542,11 +578,11 @@ class MapEditor(MapViewMixin, tk.Tk):
     def _finish_drawn_edge(self, src, dst, screen_pts):
         """Turn a freehand stroke into an edge shape (new edge, or reshape an existing one)."""
         # Drop the parts of the stroke inside the two node circles, then simplify.
-        a = self.w2s(self.map.nodes[src].x, self.map.nodes[src].y)
-        b = self.w2s(self.map.nodes[dst].x, self.map.nodes[dst].y)
+        na, nb = self.map.nodes[src], self.map.nodes[dst]
+        a, b = self.w2s(na.x, na.y), self.w2s(nb.x, nb.y)
         inner = [p for p in screen_pts
-                 if math.hypot(p[0] - a[0], p[1] - a[1]) > NODE_R
-                 and math.hypot(p[0] - b[0], p[1] - b[1]) > NODE_R]
+                 if math.hypot(p[0] - a[0], p[1] - a[1]) > self.node_radius(na)
+                 and math.hypot(p[0] - b[0], p[1] - b[1]) > self.node_radius(nb)]
         simplified = simplify_path([a] + inner + [b], eps=2.5)[1:-1]
         points = [self.s2w(x, y) for x, y in simplified]
 
@@ -585,6 +621,11 @@ class MapEditor(MapViewMixin, tk.Tk):
         if name and name.strip() and name.strip() != node.name:
             node.name = name.strip()
             self._mark_dirty()
+
+    def _toggle_building(self, nid):
+        node = self.map.nodes[nid]
+        node.building = not node.building
+        self._mark_dirty()
 
     def _delete(self, hit):
         kind, ident = hit
@@ -683,6 +724,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         self.selected = None
         self.pending_src = None
         self.directed.set(new_map.directed)
+        self.dot_size.set(round(new_map.dot_scale * 100))
         if self.bg_dialog and self.bg_dialog.winfo_exists():
             self.bg_dialog.destroy()
         self._load_background_image()
@@ -700,7 +742,8 @@ class MapEditor(MapViewMixin, tk.Tk):
         if self.map.nodes and messagebox.askyesno("Clear map", "Remove all nodes and edges?"):
             old = self.map
             self.map = WeightedMap(directed=old.directed, background=old.background,
-                                   bg_opacity=old.bg_opacity, bg_scale=old.bg_scale)
+                                   bg_opacity=old.bg_opacity, bg_scale=old.bg_scale,
+                                   dot_scale=old.dot_scale)
             self.selected = None
             self.pending_src = None
             self._mark_dirty()

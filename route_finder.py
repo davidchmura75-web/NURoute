@@ -27,7 +27,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox, ttk
 
-from map_view import COLORS, FILETYPES, NODE_R, MapViewMixin
+from map_view import COLORS, FILETYPES, MapViewMixin, node_fill
 from weighted_map import Edge, WeightedMap, fmt
 
 # ---------------------------------------------------------------- search
@@ -597,7 +597,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
             elif has_route:
                 self.draw_node(n, ROUTE["faded_node"], outline="#7f9cbf")
             else:
-                self.draw_node(n, COLORS["node"])
+                self.draw_node(n, node_fill(n))
         self._update_status()
 
     def _draw_animation(self):
@@ -635,7 +635,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
                 self.draw_node(n, fill)
             if n.id in a.cost:   # cost badge above the node
                 x, y = self.w2s(n.x, n.y)
-                t = c.create_text(x, y - NODE_R - 10, text=fmt(round(a.cost[n.id], 2)),
+                t = c.create_text(x, y - self.node_radius(n) - 10, text=fmt(round(a.cost[n.id], 2)),
                                   font=("Segoe UI", 9, "bold"), fill="#222")
                 bx = c.bbox(t)
                 box = c.create_rectangle(bx[0] - 3, bx[1] - 1, bx[2] + 3, bx[3] + 1,
