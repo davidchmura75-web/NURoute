@@ -1,7 +1,10 @@
-"""Data model for a weighted map (graph) with fixed and probabilistic edges.
+"""Data model for a walking map: points, buildings, paths and street crossings.
 
-A probabilistic edge has a `low` and a `high` weight; each time it is sampled
-it takes the `high` value with probability `p_high`, otherwise `low`.
+Every edge has a `weight`, its walking distance in meters. A crossing edge (a street
+with a traffic light) also has `wait`: the expected seconds spent waiting for the walk
+signal. Lights run in cycles, so for a random arrival time the expected wait is
+red² / (2 × cycle) - see `cycle_expected_wait`. Walking times come from the distance
+and a walking speed chosen when finding routes.
 """
 
 from __future__ import annotations
@@ -9,11 +12,11 @@ from __future__ import annotations
 import json
 import math
 import os
-import random
 from dataclasses import asdict, dataclass, field
 
 FIXED = "fixed"
-PROBABILISTIC = "probabilistic"
+CROSSING = "crossing"
+LEGACY_CROSSING = "probabilistic"   # older files
 FILE_VERSION = 1
 
 
@@ -32,40 +35,61 @@ class Edge:
     src: int
     dst: int
     kind: str = FIXED
-    weight: float = 1.0      # used when kind == FIXED
-    low: float = 0.0         # used when kind == PROBABILISTIC
-    high: float = 0.0
-    p_high: float = 0.0
+    weight: float = 1.0      # walking distance (m)
+    wait: float = 0.0        # crossings only: expected seconds waiting for the walk signal
     # Optional drawn shape: intermediate (x, y) waypoints from src to dst, in world coords.
     # Empty means a straight line.
     points: list[tuple[float, float]] = field(default_factory=list)
 
     @property
-    def is_probabilistic(self) -> bool:
-        return self.kind == PROBABILISTIC
+    def is_crossing(self) -> bool:
+        return self.kind == CROSSING
 
-    def expected(self) -> float:
-        """Expected weight of the edge."""
-        if self.is_probabilistic:
-            return self.p_high * self.high + (1 - self.p_high) * self.low
-        return self.weight
+    def expected_wait(self) -> float:
+        """Expected seconds spent waiting on this edge (0 for plain paths)."""
+        return self.wait if self.is_crossing else 0.0
 
-    def sample(self, rng: random.Random | None = None) -> float:
-        """Draw one realization of the edge weight."""
-        if not self.is_probabilistic:
-            return self.weight
-        r = (rng or random).random()
-        return self.high if r < self.p_high else self.low
+    def walk_time(self, speed: float) -> float:
+        """Seconds to walk the edge's distance at `speed` m/s (no waiting)."""
+        return self.weight / speed
+
+    def expected_time(self, speed: float) -> float:
+        return self.walk_time(speed) + self.expected_wait()
 
     def label(self) -> str:
-        if self.is_probabilistic:
-            return f"{fmt(self.low)} | {fmt(self.high)} @ {fmt(self.p_high)}"
-        return fmt(self.weight)
+        dist = f"{fmt(round(self.weight, 1))} m"
+        if self.is_crossing:
+            return f"{dist} + {fmt(round(self.wait, 1))} s wait"
+        return dist
 
 
 def fmt(value: float) -> str:
     """Format a number without a trailing '.0'."""
     return f"{value:g}"
+
+
+def cycle_expected_wait(cycle: float, walk: float) -> float:
+    """Expected wait at a light with a `cycle`-second cycle and a `walk`-second walk signal.
+
+    Arriving at a uniformly random moment: with chance red/cycle you land in the red part
+    and wait on average red/2, so the expected wait is red² / (2 × cycle).
+    """
+    red = max(cycle - walk, 0.0)
+    return red * red / (2 * cycle) if cycle > 0 else 0.0
+
+
+def fmt_time(seconds: float) -> str:
+    """Human-friendly duration: '42 s', '3 min 05 s', '1 h 02 min'."""
+    if seconds == math.inf:
+        return "∞"
+    s = round(seconds)
+    if abs(s) < 60:
+        return f"{s} s"
+    m, s = divmod(s, 60)
+    if m < 60:
+        return f"{m} min {s:02d} s"
+    h, m = divmod(m, 60)
+    return f"{h} h {m:02d} min"
 
 
 @dataclass
@@ -144,10 +168,6 @@ class WeightedMap:
     def remove_edge(self, eid: int) -> None:
         self.edges.pop(eid, None)
 
-    def sample_weights(self, rng: random.Random | None = None) -> dict[int, float]:
-        """One realization of every edge weight, keyed by edge id."""
-        return {eid: e.sample(rng) for eid, e in self.edges.items()}
-
     # ----- persistence -----
     def to_dict(self, base_dir: str | None = None) -> dict:
         """Serialize. The background path is stored relative to `base_dir` when possible."""
@@ -186,15 +206,22 @@ class WeightedMap:
                         bool(nd.get("building", False)))
             m.nodes[node.id] = node
         for ed in data.get("edges", []):
+            kind = ed.get("kind", FIXED)
+            weight, wait = float(ed.get("weight", 1.0)), float(ed.get("wait", 0.0))
+            if kind == LEGACY_CROSSING:
+                # Older files: a wait taken with chance p_high (or low | high @ p_high).
+                p = float(ed.get("p_high", 0.0))
+                if "wait" not in ed:
+                    low, high = float(ed.get("low", 0.0)), float(ed.get("high", 0.0))
+                    weight, wait = low, max(high - low, 0.0)
+                kind, wait = CROSSING, p * wait
             edge = Edge(
                 id=int(ed["id"]),
                 src=int(ed["src"]),
                 dst=int(ed["dst"]),
-                kind=ed.get("kind", FIXED),
-                weight=float(ed.get("weight", 1.0)),
-                low=float(ed.get("low", 0.0)),
-                high=float(ed.get("high", 0.0)),
-                p_high=float(ed.get("p_high", 0.0)),
+                kind=kind,
+                weight=weight,
+                wait=wait,
                 points=[(float(x), float(y)) for x, y in ed.get("points", [])],
             )
             if edge.src not in m.nodes or edge.dst not in m.nodes:
@@ -245,10 +272,8 @@ def simplify_path(points: list[tuple[float, float]], eps: float) -> list[tuple[f
 
 
 def validate_edge(edge: Edge) -> None:
-    if edge.kind not in (FIXED, PROBABILISTIC):
+    if edge.kind not in (FIXED, CROSSING):
         raise ValueError(f"Unknown edge kind: {edge.kind!r}")
-    if edge.is_probabilistic:
-        if edge.low > edge.high:
-            raise ValueError("Low weight must not exceed high weight.")
-        if not 0.0 <= edge.p_high <= 1.0:
-            raise ValueError("Probability of high must be between 0 and 1.")
+    if edge.is_crossing:
+        if edge.wait < 0:
+            raise ValueError("Wait time must not be negative.")

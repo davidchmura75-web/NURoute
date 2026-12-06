@@ -13,15 +13,14 @@ a FIFO queue; whenever a cheaper way to reach a node is found, the node is queue
 so the improvement spreads. The result is the cheapest (fastest) route, not just the
 one with the fewest stops.
 
-Probabilistic edges (low | high @ P(high)) are costed by the chosen rule: expected
-value, best case (low), worst case (high), or one random roll per search.
+Costs are walking times: each edge's distance (m) divided by the walking speed (m/s).
+Street crossings add their expected wait for the walk signal.
 """
 
 from __future__ import annotations
 
 import math
 import os
-import random
 import sys
 import time
 import tkinter as tk
@@ -30,16 +29,11 @@ from dataclasses import dataclass, field
 from tkinter import filedialog, messagebox, ttk
 
 from map_view import COLORS, FILETYPES, MapViewMixin, node_fill
-from weighted_map import Edge, WeightedMap, fmt
+from weighted_map import Edge, WeightedMap, fmt, fmt_time
 
 # ---------------------------------------------------------------- search
 
-WEIGHT_RULES = {
-    "Expected value": lambda e, rng: e.expected(),
-    "Best case (low)": lambda e, rng: e.low if e.is_probabilistic else e.weight,
-    "Worst case (high)": lambda e, rng: e.high if e.is_probabilistic else e.weight,
-    "Random roll": lambda e, rng: e.sample(rng),
-}
+DEFAULT_SPEED = 1.4   # m/s, a typical walking pace (~5 km/h)
 
 
 @dataclass
@@ -183,22 +177,22 @@ class SearchAnimation:
             self.visited.add(u)
             self.current, self.edge = u, None
             self.message = (f"Take {names[u].name} off the front of the queue "
-                            f"(cost {fmt(round(self.cost[u], 3))}) and check its neighbours.")
+                            f"(time {fmt_time(self.cost[u])}) and check its neighbours.")
         else:
             _, u, v, eid, new_cost, improved, queued = ev
             old = self.cost.get(v, math.inf)
             self.current, self.edge = u, (eid, improved)
-            calc = f"{names[u].name} → {names[v].name}: {fmt(round(new_cost, 3))}"
-            old_txt = "∞ (not reached yet)" if old == math.inf else fmt(round(old, 3))
+            calc = f"{names[u].name} → {names[v].name}: {fmt_time(new_cost)}"
+            old_txt = "∞ (not reached yet)" if old == math.inf else fmt_time(old)
             if improved:
                 self.cost[v] = new_cost
                 self.parent_edge[v] = eid
                 if queued:
                     self.queue.append(v)
-                self.message = (f"{calc} is cheaper than {old_txt}. Update {names[v].name}"
+                self.message = (f"{calc} is faster than {old_txt}. Update {names[v].name}"
                                 + (" and add it to the queue." if queued else " (already queued)."))
             else:
-                self.message = f"{calc} is not cheaper than {old_txt}. Ignore."
+                self.message = f"{calc} is not faster than {old_txt}. Ignore."
 
 
 class RouteFinder(MapViewMixin, tk.Tk):
@@ -215,7 +209,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
         self.goal: int | None = None
         self.result: SearchResult | None = None
         self._elapsed = 0.0
-        self.rule = tk.StringVar(value="Expected value")
+        self.walk_speed = tk.StringVar(value=fmt(DEFAULT_SPEED))   # m/s
         self.start_var = tk.StringVar()
         self.goal_var = tk.StringVar()
         self._label_to_id: dict[str, int] = {}
@@ -276,12 +270,21 @@ class RouteFinder(MapViewMixin, tk.Tk):
         self.start_box.bind("<<ComboboxSelected>>", lambda e: self._picked_from_box("start"))
         self.goal_box.bind("<<ComboboxSelected>>", lambda e: self._picked_from_box("goal"))
 
-        ttk.Label(side, text="Probabilistic\nedges use:", justify="right").grid(
-            row=3, column=0, sticky="e", padx=(0, 4), pady=(8, 2))
-        rule_box = ttk.Combobox(side, textvariable=self.rule, values=list(WEIGHT_RULES),
-                                state="readonly", width=16)
-        rule_box.grid(row=3, column=1, sticky="ew", pady=(8, 2))
-        rule_box.bind("<<ComboboxSelected>>", lambda e: self.find_route())
+        opts = ttk.Frame(side)
+        opts.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 2))
+        opts.columnconfigure(1, weight=1)
+        ttk.Label(opts, text="Walking speed:").grid(row=0, column=0, sticky="e", padx=(0, 4), pady=2)
+        sp = ttk.Frame(opts)
+        sp.grid(row=0, column=1, sticky="w")
+        speed_box = ttk.Spinbox(sp, from_=0.3, to=5, increment=0.1, width=5, textvariable=self.walk_speed,
+                                command=self._speed_changed)
+        speed_box.pack(side="left")
+        speed_box.bind("<Return>", lambda e: (self._speed_changed(), "break")[1])
+        speed_box.bind("<FocusOut>", lambda e: self._speed_changed())
+        self.speed_note = ttk.Label(sp, foreground="#666")
+        self.speed_note.pack(side="left", padx=(4, 0))
+        self._speed = DEFAULT_SPEED
+        self._update_speed_note()
 
         btns = ttk.Frame(side)
         btns.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 4))
@@ -304,9 +307,9 @@ class RouteFinder(MapViewMixin, tk.Tk):
         self.summary = ttk.Label(side, text="", wraplength=280, justify="left")
         self.summary.grid(row=7, column=0, columnspan=2, sticky="w")
 
-        cols = ("step", "edge", "weight")
+        cols = ("step", "edge", "dist", "time")
         self.steps = ttk.Treeview(side, columns=cols, show="headings", height=8)
-        for c, heading, w in zip(cols, ("#", "Edge", "Weight used"), (30, 130, 90)):
+        for c, heading, w in zip(cols, ("#", "Edge", "Distance", "Time"), (30, 120, 65, 110)):
             self.steps.heading(c, text=heading)
             self.steps.column(c, width=w, anchor="center", stretch=(c == "edge"))
         self.steps.grid(row=8, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
@@ -435,6 +438,22 @@ class RouteFinder(MapViewMixin, tk.Tk):
         self.redraw()
 
     # -------------------------------------------------------------- search
+    def _update_speed_note(self):
+        self.speed_note.config(text=f"m/s  (≈ {self._speed * 3.6:.1f} km/h, {self._speed * 2.23694:.1f} mph)")
+
+    def _speed_changed(self):
+        try:
+            v = float(self.walk_speed.get())
+            if not 0.1 <= v <= 10:
+                raise ValueError
+        except ValueError:
+            self.walk_speed.set(fmt(self._speed))
+            return
+        if v != self._speed:
+            self._speed = v
+            self._update_speed_note()
+            self.find_route(quiet=True)
+
     def find_route(self, quiet=False):
         self._stop_animation()
         if self.start is None or self.goal is None:
@@ -444,9 +463,8 @@ class RouteFinder(MapViewMixin, tk.Tk):
             self._show_result()
             self.redraw()
             return
-        rule = WEIGHT_RULES[self.rule.get()]
-        rng = random.Random()
-        weights = {eid: rule(e, rng) for eid, e in self.map.edges.items()}
+        # Edge cost = seconds: walking time plus the expected wait at crossings.
+        weights = {eid: e.expected_time(self._speed) for eid, e in self.map.edges.items()}
         t0 = time.perf_counter()
         result = bfs_shortest_path(self.map, self.start, self.goal, weights)
         self._elapsed = time.perf_counter() - t0
@@ -534,7 +552,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
             text=f"Step {a.i} of {len(a.trace)}\nQueue (front first): {q}\n\n"
                  "Orange = visiting now, gold = in queue, blue = visited.\n"
                  "Purple lines = cheapest way found so far to each node.\n"
-                 "Numbers above nodes = cheapest cost found so far.")
+                 "Times above nodes = fastest time found so far.")
 
     def _show_result(self):
         self.steps.delete(*self.steps.get_children())
@@ -551,15 +569,22 @@ class RouteFinder(MapViewMixin, tk.Tk):
             self.summary.config(text=msg, foreground=ROUTE["goal"])
         else:
             route = " → ".join(names[n].name for n in r.path)
-            self.summary.config(text=f"Fastest route ({self.rule.get().lower()}):\n{route}\n"
-                                     f"Total cost: {fmt(round(r.cost, 6))}", foreground="")
+            dist = sum(self.map.edges[eid].weight for eid in r.edges)
+            waits = sum(r.weights[eid] - self.map.edges[eid].walk_time(self._speed) for eid in r.edges)
+            n_cross = sum(self.map.edges[eid].is_crossing for eid in r.edges)
+            extra = (f"\n{n_cross} street crossing{'s' * (n_cross != 1)}, "
+                     f"~{fmt_time(waits)} expected waiting" if n_cross else "")
+            self.summary.config(text=f"Fastest route at {fmt(self._speed)} m/s:\n{route}\n"
+                                     f"Total time: {fmt_time(r.cost)}   ·   Distance: {dist:.0f} m{extra}",
+                                foreground="")
             arrow = "→" if self.map.directed else "—"
             for i, (eid, a, b) in enumerate(zip(r.edges, r.path, r.path[1:]), start=1):
                 e = self.map.edges[eid]
-                used = fmt(round(r.weights[eid], 6))
-                if e.is_probabilistic:
-                    used += f"  ({e.label()})"
-                self.steps.insert("", "end", values=(i, f"{names[a].name} {arrow} {names[b].name}", used))
+                t = fmt_time(r.weights[eid])
+                if e.is_crossing:
+                    t += f" (+{fmt_time(e.wait)} wait)"
+                self.steps.insert("", "end", values=(i, f"{names[a].name} {arrow} {names[b].name}",
+                                                     f"{e.weight:.0f} m", t))
         s = r.stats
         self.stats.config(text=f"BFS: {s['nodes_visited']} node visits, {s['edges_checked']} edges checked, "
                                f"{s['improvements']} cheaper costs found later, {s['requeued']} nodes re-queued "
@@ -590,10 +615,10 @@ class RouteFinder(MapViewMixin, tk.Tk):
             if has_route:
                 self.draw_edge(e, ROUTE["faded_edge"], label_color=ROUTE["faded_label"])
             else:
-                self.draw_edge(e, COLORS["edge_prob"] if e.is_probabilistic else COLORS["edge"])
+                self.draw_edge(e, COLORS["edge_prob"] if e.is_crossing else COLORS["edge"])
         for eid in (r.edges if r and r.path else []):
             e = self.map.edges[eid]
-            self.draw_edge(e, ROUTE["path"], width=5, label=fmt(round(r.weights[eid], 3)))
+            self.draw_edge(e, ROUTE["path"], width=5, label=fmt_time(r.weights[eid]))
 
         for n in self.map.nodes.values():
             if n.id == self.start:
@@ -643,7 +668,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
                 self.draw_node(n, fill)
             if n.id in a.cost:   # cost badge above the node
                 x, y = self.w2s(n.x, n.y)
-                t = c.create_text(x, y - self.node_radius(n) - 10, text=fmt(round(a.cost[n.id], 2)),
+                t = c.create_text(x, y - self.node_radius(n) - 10, text=fmt_time(a.cost[n.id]),
                                   font=("Segoe UI", 9, "bold"), fill="#222")
                 bx = c.bbox(t)
                 box = c.create_rectangle(bx[0] - 3, bx[1] - 1, bx[2] + 3, bx[3] + 1,

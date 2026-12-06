@@ -2,6 +2,9 @@
 
 Run:  python map.py [optional_map.json]
 
+Edges carry a walking distance in meters. A "street crossing" edge also has the expected
+wait for the walk signal, in seconds (the edge dialog can work it out from the light's cycle).
+
 Modes (toolbar or keys):
   Select (S)  - drag nodes, double-click a node to rename / an edge to edit
   Node   (N)  - click empty space to place a node
@@ -10,7 +13,7 @@ Modes (toolbar or keys):
                 double-click the edge afterwards to change weight or make it probabilistic)
   Draw   (W)  - press on a node, sketch the edge's path, release on another node
                 (drawing between already-connected nodes reshapes that edge)
-  Delete (D)  - click a node or edge to delete it
+  Delete (D)  - click a node or edge to delete itw
 New edge weights: a fixed toolbar value, or "By length" - right-click an edge whose weight is
 right and choose "Use as length ratio"; new edges then get weight = drawn length x that ratio.
 Right-click any node or edge for a context menu. Delete key removes the selection.
@@ -27,7 +30,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from weighted_map import FIXED, PROBABILISTIC, Edge, WeightedMap, fmt, simplify_path
+from weighted_map import CROSSING, FIXED, Edge, WeightedMap, cycle_expected_wait, fmt, simplify_path
 
 from map_view import COLORS, FILETYPES, MapViewMixin, node_fill
 
@@ -76,7 +79,7 @@ class BackgroundDialog(tk.Toplevel):
 
 
 class EdgeDialog(simpledialog.Dialog):
-    """Modal dialog to set an edge's weight (fixed or probabilistic)."""
+    """Modal dialog to set an edge's distance, and whether it is a street crossing with a wait."""
 
     def __init__(self, parent, title: str, edge: Edge | None = None, default_weight: float = 1):
         self.edge = edge
@@ -88,62 +91,84 @@ class EdgeDialog(simpledialog.Dialog):
         e = self.edge
         self.kind = tk.StringVar(value=e.kind if e else FIXED)
         self.weight = tk.StringVar(value=fmt(e.weight) if e else fmt(self.default_weight))
-        self.low = tk.StringVar(value=fmt(e.low) if e else "1")
-        self.high = tk.StringVar(value=fmt(e.high) if e else "5")
-        self.p_high = tk.StringVar(value=fmt(e.p_high) if e else "0.5")
+        self.wait = tk.StringVar(value=fmt(round(e.wait, 2)) if e and e.is_crossing else "15")
+        self.cycle = tk.StringVar(value="90")
+        self.walk = tk.StringVar(value="30")
 
-        ttk.Radiobutton(master, text="Fixed weight", variable=self.kind,
-                        value=FIXED, command=self._toggle).grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(master, text="Weight:").grid(row=1, column=0, sticky="e", padx=(20, 4))
+        ttk.Label(master, text="Distance (m):").grid(row=0, column=0, sticky="e", padx=(0, 4))
         self.w_entry = ttk.Entry(master, textvariable=self.weight, width=12)
-        self.w_entry.grid(row=1, column=1, sticky="w", pady=2)
+        self.w_entry.grid(row=0, column=1, sticky="w", pady=2)
 
-        ttk.Radiobutton(master, text="Probabilistic weight", variable=self.kind,
-                        value=PROBABILISTIC, command=self._toggle).grid(row=2, column=0, columnspan=2,
-                                                                        sticky="w", pady=(8, 0))
-        self.prob_entries = []
-        for r, (label, var) in enumerate([("Low:", self.low), ("High:", self.high),
-                                          ("P(high):", self.p_high)], start=3):
-            ttk.Label(master, text=label).grid(row=r, column=0, sticky="e", padx=(20, 4))
-            ent = ttk.Entry(master, textvariable=var, width=12)
-            ent.grid(row=r, column=1, sticky="w", pady=2)
-            self.prob_entries.append(ent)
+        ttk.Radiobutton(master, text="Path (just walking)", variable=self.kind,
+                        value=FIXED, command=self._toggle).grid(row=1, column=0, columnspan=3,
+                                                                sticky="w", pady=(8, 0))
+        ttk.Radiobutton(master, text="Street crossing (traffic light)", variable=self.kind,
+                        value=CROSSING, command=self._toggle).grid(row=2, column=0, columnspan=3,
+                                                                   sticky="w")
+        ttk.Label(master, text="Expected wait (s):").grid(row=3, column=0, sticky="e", padx=(20, 4))
+        self.wait_entry = ttk.Entry(master, textvariable=self.wait, width=12)
+        self.wait_entry.grid(row=3, column=1, sticky="w", pady=2)
 
-        self.expected = ttk.Label(master, foreground="#666")
-        self.expected.grid(row=6, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        for v in (self.low, self.high, self.p_high):
-            v.trace_add("write", lambda *_: self._update_expected())
+        calc = ttk.LabelFrame(master, text="Work it out from the light's cycle", padding=6)
+        calc.grid(row=4, column=0, columnspan=3, sticky="ew", padx=(20, 0), pady=(6, 0))
+        self.calc_widgets = []
+        for r, (label, var) in enumerate([("Full cycle (s):", self.cycle),
+                                          ("Walk signal (s):", self.walk)]):
+            ttk.Label(calc, text=label).grid(row=r, column=0, sticky="e", padx=(0, 4))
+            ent = ttk.Entry(calc, textvariable=var, width=8)
+            ent.grid(row=r, column=1, sticky="w", pady=1)
+            self.calc_widgets.append(ent)
+        btn = ttk.Button(calc, text="Use", width=5, command=self._use_cycle)
+        btn.grid(row=0, column=2, rowspan=2, padx=(6, 0))
+        self.calc_widgets.append(btn)
+        self.calc_note = ttk.Label(calc, foreground="#666")
+        self.calc_note.grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        for v in (self.cycle, self.walk):
+            v.trace_add("write", lambda *_: self._update_calc())
         self._toggle()
-        return self.w_entry if self.kind.get() == FIXED else self.prob_entries[0]
+        return self.w_entry
+
+    def _cycle_values(self):
+        cycle, walk = float(self.cycle.get()), float(self.walk.get())
+        if cycle <= 0 or not 0 <= walk <= cycle:
+            raise ValueError
+        return cycle, walk
+
+    def _update_calc(self):
+        try:
+            cycle, walk = self._cycle_values()
+            red = cycle - walk
+            self.calc_note.config(text=f"Wait {fmt(round(red / cycle * 100))}% of the time, up to "
+                                       f"{fmt(round(red, 1))} s → expected "
+                                       f"{fmt(round(cycle_expected_wait(cycle, walk), 1))} s")
+        except ValueError:
+            self.calc_note.config(text="Walk signal must be between 0 and the full cycle.")
+
+    def _use_cycle(self):
+        try:
+            self.wait.set(fmt(round(cycle_expected_wait(*self._cycle_values()), 2)))
+        except ValueError:
+            messagebox.showerror("Invalid cycle", "Walk signal must be between 0 and the full cycle.",
+                                 parent=self)
 
     def _toggle(self):
-        fixed = self.kind.get() == FIXED
-        self.w_entry.state(["!disabled"] if fixed else ["disabled"])
-        for ent in self.prob_entries:
-            ent.state(["disabled"] if fixed else ["!disabled"])
-        self._update_expected()
-
-    def _update_expected(self):
-        if self.kind.get() == FIXED:
-            self.expected.config(text="")
-            return
-        try:
-            lo, hi, p = float(self.low.get()), float(self.high.get()), float(self.p_high.get())
-            self.expected.config(text=f"Expected weight: {p * hi + (1 - p) * lo:g}")
-        except ValueError:
-            self.expected.config(text="Expected weight: —")
+        state = ["!disabled"] if self.kind.get() == CROSSING else ["disabled"]
+        for w in [self.wait_entry, *self.calc_widgets]:
+            w.state(state)
+        self._update_calc()
 
     def validate(self):
         try:
+            dist = float(self.weight.get())
+            if dist < 0:
+                raise ValueError("Distance must not be negative.")
             if self.kind.get() == FIXED:
-                self.result = {"kind": FIXED, "weight": float(self.weight.get())}
+                self.result = {"kind": FIXED, "weight": dist, "wait": 0.0}
             else:
-                lo, hi, p = float(self.low.get()), float(self.high.get()), float(self.p_high.get())
-                if lo > hi:
-                    raise ValueError("Low must be less than or equal to High.")
-                if not 0 <= p <= 1:
-                    raise ValueError("P(high) must be between 0 and 1.")
-                self.result = {"kind": PROBABILISTIC, "low": lo, "high": hi, "p_high": p}
+                wait = float(self.wait.get())
+                if wait < 0:
+                    raise ValueError("Wait time must not be negative.")
+                self.result = {"kind": CROSSING, "weight": dist, "wait": wait}
         except ValueError as exc:
             msg = str(exc) if "must" in str(exc) else "Please enter valid numbers."
             messagebox.showerror("Invalid edge", msg, parent=self)
@@ -222,9 +247,6 @@ class MapEditor(MapViewMixin, tk.Tk):
         bgm.add_command(label="Remove Image", command=self.on_remove_background)
         menubar.add_cascade(label="Background", menu=bgm)
 
-        toolsm = tk.Menu(menubar, tearoff=False)
-        toolsm.add_command(label="Sample Probabilistic Weights...", command=self.on_sample)
-        menubar.add_cascade(label="Tools", menu=toolsm)
         self.config(menu=menubar)
 
     def _build_toolbar(self):
@@ -256,7 +278,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         # Second row: how new edges get their weight.
         bar2 = ttk.Frame(self, padding=(6, 0, 6, 4))
         bar2.pack(side="top", fill="x")
-        ttk.Label(bar2, text="New edge weight:").pack(side="left")
+        ttk.Label(bar2, text="New edge distance (m):").pack(side="left")
         self.weight_entry = ttk.Entry(bar2, textvariable=self.default_weight, width=6)
         self.weight_entry.pack(side="left", padx=(4, 6))
         ttk.Checkbutton(bar2, text="By length", variable=self.by_length,
@@ -277,9 +299,9 @@ class MapEditor(MapViewMixin, tk.Tk):
         side = ttk.Frame(paned, padding=6)
         paned.add(side, weight=1)
         ttk.Label(side, text="Edges", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        cols = ("from", "to", "type", "weight", "exp")
+        cols = ("from", "to", "type", "weight", "exp")   # exp = expected wait
         self.tree = ttk.Treeview(side, columns=cols, show="headings", selectmode="browse")
-        for c, heading, w in zip(cols, ("From", "To", "Type", "Weight", "E[w]"), (50, 50, 55, 110, 55)):
+        for c, heading, w in zip(cols, ("From", "To", "Type", "Distance", "E[wait]"), (50, 50, 60, 110, 55)):
             self.tree.heading(c, text=heading)
             self.tree.column(c, width=w, anchor="center", stretch=(c == "weight"))
         self.tree.pack(fill="both", expand=True)
@@ -289,7 +311,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         btns.pack(fill="x", pady=(4, 0))
         ttk.Button(btns, text="Edit", command=self._edit_selected_edge).pack(side="left")
         ttk.Button(btns, text="Delete", command=self.delete_selected).pack(side="left", padx=4)
-        ttk.Label(side, text="Probabilistic: low | high @ P(high)", foreground="#666",
+        ttk.Label(side, text="Crossing: distance + expected wait for the light", foreground="#666",
                   wraplength=260).pack(anchor="w", pady=(6, 0))
 
         self.status = ttk.Label(self, relief="sunken", anchor="w", padding=(6, 2))
@@ -401,7 +423,7 @@ class MapEditor(MapViewMixin, tk.Tk):
                 continue
             length = self.map.edge_length(e)
             if length > 0:
-                ratios.append(e.expected() / length)
+                ratios.append(e.weight / length)
         if not ratios:
             messagebox.showerror("Length ratio", "Pick at least one edge with a non-zero length.")
             return False
@@ -412,7 +434,7 @@ class MapEditor(MapViewMixin, tk.Tk):
         if len(ratios) == 1:
             e = self.map.edges[eids[0]]
             a, b = self.map.nodes[e.src].name, self.map.nodes[e.dst].name
-            msg = (f"Length ratio from {a}–{b}: weight {fmt(e.expected())} over length "
+            msg = (f"Length ratio from {a}–{b}: distance {fmt(e.weight)} m over length "
                    f"{self.map.edge_length(e):.1f} = {self.map.length_ratio:.4g}.")
         else:
             msg = (f"Length ratio = average of {len(ratios)} edges (min {min(ratios):.4g}, "
@@ -476,7 +498,7 @@ class MapEditor(MapViewMixin, tk.Tk):
                 self.draw_edge(e, COLORS["edge_pick"], width=5)
                 continue
             sel = self.selected == ("edge", e.id)
-            color = COLORS["edge_sel"] if sel else (COLORS["edge_prob"] if e.is_probabilistic else COLORS["edge"])
+            color = COLORS["edge_sel"] if sel else (COLORS["edge_prob"] if e.is_crossing else COLORS["edge"])
             self.draw_edge(e, color, width=4 if sel else 2)
 
         for n in self.map.nodes.values():
@@ -496,11 +518,10 @@ class MapEditor(MapViewMixin, tk.Tk):
         self.tree.delete(*self.tree.get_children())
         arrow = "->" if self.map.directed else "--"
         for e in sorted(self.map.edges.values(), key=lambda e: e.id):
-            weight = (f"{fmt(e.low)} | {fmt(e.high)} @ {fmt(e.p_high)}" if e.is_probabilistic
-                      else fmt(e.weight))
             self.tree.insert("", "end", iid=str(e.id), values=(
                 self.map.nodes[e.src].name, f"{arrow} {self.map.nodes[e.dst].name}",
-                "prob" if e.is_probabilistic else "fixed", weight, f"{e.expected():.3g}"))
+                "crossing" if e.is_crossing else "path", e.label(),
+                f"{fmt(round(e.expected_wait(), 1))} s" if e.is_crossing else ""))
         if self.selected and self.selected[0] == "edge":
             iid = str(self.selected[1])
             if self.tree.exists(iid):
@@ -510,7 +531,7 @@ class MapEditor(MapViewMixin, tk.Tk):
     def _update_status(self):
         hints = {
             "select": "Drag nodes to move, drag empty space to pan. Double-click a node to rename "
-                      "or an edge to change its weight/type.",
+                      "or an edge to change its distance / make it a crossing.",
             "node": "Click on empty space to add a node.",
             "building": "Click on empty space to add a building (you'll be asked for its name).",
             "edge": ("Click a second node to connect (Esc to cancel)." if self.pending_src is not None
@@ -522,11 +543,11 @@ class MapEditor(MapViewMixin, tk.Tk):
         hint = hints[self.mode.get()]
         if self.ratio_picks is not None:
             hint = (f"{len(self.ratio_picks)} edges picked. Click edges to add/remove them; "
-                    "Enter or 'Finish' to average their weight ÷ length. Esc to cancel.")
-        n_prob = sum(e.is_probabilistic for e in self.map.edges.values())
+                    "Enter or 'Finish' to average their distance ÷ length. Esc to cancel.")
+        n_prob = sum(e.is_crossing for e in self.map.edges.values())
         n_bld = sum(n.building for n in self.map.nodes.values())
         self.status.config(text=f"{len(self.map.nodes)} nodes ({n_bld} buildings), {len(self.map.edges)} edges "
-                                f"({n_prob} probabilistic)   |   Zoom {self.zoom:.0%}   |   "
+                                f"({n_prob} crossings)   |   Zoom {self.zoom:.0%}   |   "
                                 f"{hint}")
 
     # ------------------------------------------------------- canvas events
@@ -659,7 +680,7 @@ class MapEditor(MapViewMixin, tk.Tk):
                              command=lambda: (self.mode.set("edge"), self._mode_changed(),
                                               setattr(self, "pending_src", hit[1]), self.redraw()))
         else:
-            menu.add_command(label="Edit weight / type...", command=lambda: self._edit_edge(hit[1]))
+            menu.add_command(label="Edit distance / crossing...", command=lambda: self._edit_edge(hit[1]))
             menu.add_command(label="Use as length ratio", command=lambda: self._use_edge_as_ratio(hit[1]))
             if self.map.edges[hit[1]].points:
                 menu.add_command(label="Make straight", command=lambda: self._straighten(hit[1]))
@@ -679,7 +700,7 @@ class MapEditor(MapViewMixin, tk.Tk):
                 weight = float(self.default_weight.get())
             except ValueError:
                 messagebox.showerror("Invalid weight",
-                                     f"'New edge weight' must be a number (got {self.default_weight.get()!r}).")
+                                     f"'New edge distance' must be a number (got {self.default_weight.get()!r}).")
                 return None
         if self.ask_weight.get():
             a, b = self.map.nodes[src].name, self.map.nodes[dst].name
@@ -786,20 +807,6 @@ class MapEditor(MapViewMixin, tk.Tk):
         if sel and self.selected != ("edge", int(sel[0])):
             self.selected = ("edge", int(sel[0]))
             self.redraw()
-
-    def on_sample(self):
-        if not self.map.edges:
-            messagebox.showinfo("Sample", "The map has no edges yet.")
-            return
-        sample = self.map.sample_weights()
-        arrow = "->" if self.map.directed else "--"
-        lines = []
-        for eid, w in sorted(sample.items()):
-            e = self.map.edges[eid]
-            tag = "  (prob)" if e.is_probabilistic else ""
-            lines.append(f"{self.map.nodes[e.src].name} {arrow} {self.map.nodes[e.dst].name}: {fmt(w)}{tag}")
-        lines.append(f"\nTotal sampled weight: {fmt(sum(sample.values()))}")
-        messagebox.showinfo("Sampled edge weights", "\n".join(lines))
 
     # ----------------------------------------------------------- background
     def on_set_background(self):

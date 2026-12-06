@@ -212,7 +212,7 @@ class MapViewMixin:
         coords, (mx, my) = self._edge_geometry(e)
         smooth = bool(e.points)
         c.create_line(*coords, fill=color, width=width, smooth=smooth, splinesteps=16,
-                      dash=(6, 3) if e.is_probabilistic else (), capstyle="round", joinstyle="round",
+                      dash=(6, 3) if e.is_crossing else (), capstyle="round", joinstyle="round",
                       arrow="last" if self.map.directed else "none", arrowshape=(12, 14, 5),
                       tags=(tag,))
         # Wide invisible line makes edges easier to click.
