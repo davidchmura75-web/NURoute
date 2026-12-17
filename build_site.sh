@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
-# Builds the deployable copy of the web route finder into _site/ (served at
-# https://route.davidchmura.me/). Run from anywhere:  bash build_site.sh
+# Builds a deployable copy of the web route finder.
+#
+#   bash build_site.sh
+#       -> _site/, for https://route.davidchmura.me/ (the GitHub Actions deploy)
+#
+#   bash build_site.sh ../personal-website/nuroute ../ --unlisted
+#       -> a folder inside the personal website, served at https://davidchmura.me/nuroute/.
+#          --unlisted adds a noindex tag so search engines skip it; nothing on the site
+#          links to it, so only people with the URL find it.
 #
 # Locally, the pages in site/ borrow their styles and scripts from the sibling
-# personal-website folder and read the map from this folder. The deployed copy is
-# flat, and links to the live site's styles instead, so it keeps following them.
+# personal-website folder and read the map from this folder. A built copy is flat,
+# with those links pointing at SITE_URL instead.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SITE_URL="https://davidchmura.me/"
-OUT="_site"
+OUT="${1:-_site}"
+SITE_URL="${2:-https://davidchmura.me/}"
+UNLISTED="${3:-}"
+
+# The output folder is wiped first, so refuse anything that isn't clearly ours.
+if [ -e "$OUT" ] && [ ! -f "$OUT/Northeastern Map Area.json" ] && [ -n "$(ls -A "$OUT")" ]; then
+  echo "error: $OUT exists and doesn't look like a route finder build; not deleting it" >&2
+  exit 1
+fi
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -19,6 +33,9 @@ for page in site/*.html; do
       -e "s|\.\./Northeastern Map Area\.json|Northeastern Map Area.json|g" \
       -e "s|\.\./northeastern_map\.jpg|northeastern_map.jpg|g" \
       "$page" > "$OUT/$(basename "$page")"
+  if [ "$UNLISTED" = "--unlisted" ]; then
+    sed -i 's|<meta name="viewport"|<meta name="robots" content="noindex, nofollow">\n    &|' "$OUT/$(basename "$page")"
+  fi
 done
 
 cp "Northeastern Map Area.json" northeastern_map.jpg "$OUT/"
@@ -32,10 +49,20 @@ cat > "$OUT/.htaccess" <<'EOF'
   </FilesMatch>
 </IfModule>
 EOF
+if [ "$UNLISTED" = "--unlisted" ]; then
+  # also covers the map file and image, which can't carry a meta tag
+  cat >> "$OUT/.htaccess" <<'EOF'
+<IfModule mod_headers.c>
+  Header set X-Robots-Tag "noindex, nofollow"
+</IfModule>
+EOF
+fi
 
-# Anything still pointing outside the folder would 404 once deployed.
-if grep -n '\.\./' "$OUT"/*.html; then
-  echo "error: the lines above still link outside _site/" >&2
+# Anything still pointing outside the build (other than SITE_URL) would 404 once deployed.
+LEFTOVER='\.\./'
+[ "$SITE_URL" = "../" ] && LEFTOVER='\.\./\.\./'   # one level up is the site itself there
+if grep -n "$LEFTOVER" "$OUT"/*.html; then
+  echo "error: the lines above still link outside $OUT/" >&2
   exit 1
 fi
 echo "Built $OUT/:"
