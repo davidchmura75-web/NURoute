@@ -1,0 +1,38 @@
+name: Deploy Route Finder
+on:
+  push:
+    branches: [
+      main
+    ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Check out the repository
+      - uses: actions/checkout@v4
+
+      # 2. Assemble the web pages, map and background image into _site/
+      - name: Build site
+        run: bash build_site.sh
+
+      # 3. Configure SSH known-hosts
+      - name: Adding Known Hosts
+        run: |
+          mkdir -p ~/.ssh/
+          ssh-keyscan -H ${{ secrets.SSH_HOST }} >> ~/.ssh/known_hosts
+
+      # 4. Install the SSH key from repository secrets
+      - name: Install SSH Key
+        uses: shimataro/ssh-key-action@v2
+        with:
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          known_hosts: unnecessary
+
+      # 5. Rsync the built files to the route.davidchmura.me folder on the host
+      - name: Deploy with rsync
+        run: >
+          rsync -avz --delete
+          _site/ ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.SSH_TARGET_DIR }}

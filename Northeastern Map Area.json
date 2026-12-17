@@ -1254,7 +1254,7 @@
       "src": 71,
       "dst": 112,
       "kind": "fixed",
-      "weight": 3.0,
+      "weight": 28.05,
       "wait": 0.0,
       "points": []
     },
@@ -1263,7 +1263,7 @@
       "src": 72,
       "dst": 112,
       "kind": "fixed",
-      "weight": 3.0,
+      "weight": 29.45,
       "wait": 0.0,
       "points": []
     },
@@ -2541,7 +2541,7 @@
       "src": 114,
       "dst": 115,
       "kind": "fixed",
-      "weight": 0.0,
+      "weight": 63.4,
       "wait": 0.0,
       "points": []
     },
@@ -2588,6 +2588,24 @@
       "kind": "crossing",
       "weight": 27.43,
       "wait": 34.1,
+      "points": []
+    },
+    {
+      "id": 190,
+      "src": 37,
+      "dst": 22,
+      "kind": "fixed",
+      "weight": 44.43,
+      "wait": 0.0,
+      "points": []
+    },
+    {
+      "id": 191,
+      "src": 37,
+      "dst": 38,
+      "kind": "fixed",
+      "weight": 51.65,
+      "wait": 0.0,
       "points": []
     }
   ]

@@ -6,7 +6,9 @@ Click a node to set the start, click another to set the goal: the route is found
 right away. Clicking again starts over from the clicked node. Right-click a node to
 make it the goal. You can also pick Start/Goal from the lists on the right.
 
-Buildings can be the start or the goal, but a route never passes *through* a building.
+Buildings can be the start or the goal. A route may pass through a building only if the
+walk through it has some length: going in and coming out both on 0 m edges (door stubs)
+would be a free jump between doors, so that is not allowed.
 
 Search: breadth-first search with relaxation. Nodes are explored level by level from
 a FIFO queue; whenever a cheaper way to reach a node is found, the node is queued again
@@ -33,7 +35,7 @@ from weighted_map import Edge, WeightedMap, fmt, fmt_time
 
 # ---------------------------------------------------------------- search
 
-DEFAULT_SPEED = 1.4   # m/s, a typical walking pace (~5 km/h)
+DEFAULT_SPEED = 1.6   # m/s, a brisk walking pace (~5.8 km/h)
 
 
 @dataclass
@@ -56,16 +58,19 @@ def bfs_shortest_path(m: WeightedMap, start: int, goal: int, weights: dict[int, 
     cheaper path than before, its cost and parent are updated and it is queued again so
     its neighbours get the improvement too. When the queue empties, every cost is final.
 
-    Buildings are endpoints only: a route may start or end at one, but never passes
-    through one, so building nodes other than `goal` are never entered.
+    Buildings: a route may start or end at one, and may pass through one, but not on a
+    0 m pass: entering on a 0 m edge (a door stub) and leaving on another 0 m edge would
+    jump between the building's doors for free. So the search state is (node, came in
+    through a 0 m door): a building reached that way can only be left on an edge with
+    some length. Ordinary nodes are always (node, False).
 
     `weights` maps edge id -> cost. Negative weights are allowed, but a cycle with a
     negative total (any negative edge in an undirected map is one: go back and forth)
     makes "cheapest" meaningless; that is detected and reported instead of looping.
 
     If `trace` is a list, every step is appended to it so the search can be replayed:
-      ("visit", u)                                         u taken from the front of the queue
-      ("check", u, v, edge_id, new_cost, improved, queued) edge u->v examined
+      ("visit", u, cost)                                        u taken from the front of the queue
+      ("check", u, v, edge_id, new_cost, improved, queued, old) edge u->v examined
     """
     stats = {"nodes_visited": 0, "edges_checked": 0, "improvements": 0, "requeued": 0}
 
@@ -76,58 +81,65 @@ def bfs_shortest_path(m: WeightedMap, start: int, goal: int, weights: dict[int, 
         if not m.directed:
             adj[e.dst].append((e.src, e))
 
-    cost = {start: 0.0}                              # best known cost to each node
-    parent: dict[int, tuple[int, int]] = {}          # node -> (previous node, edge id)
-    queue = deque([start])
-    in_queue = {start}
-    times_queued = {start: 1}
-    limit = len(m.nodes)  # without a negative cycle a node never needs queueing more often
+    State = tuple[int, bool]
+    s0: State = (start, False)
+    cost: dict[State, float] = {s0: 0.0}             # best known cost to each state
+    parent: dict[State, tuple[State, int]] = {}      # state -> (previous state, edge id)
+    queue = deque([s0])
+    in_queue = {s0}
+    times_queued = {s0: 1}
+    limit = 2 * len(m.nodes)  # without a negative cycle a state never needs queueing more often
 
     while queue:
-        u = queue.popleft()
-        in_queue.discard(u)
+        su = queue.popleft()
+        u, at_door = su
+        in_queue.discard(su)
         stats["nodes_visited"] += 1
         if trace is not None:
-            trace.append(("visit", u))
+            trace.append(("visit", u, cost[su]))
         for v, e in adj[u]:
-            if m.nodes[v].building and v != goal:    # can't walk through a building
+            if at_door and e.weight == 0:            # 0 m in and 0 m out: no free jump through
                 continue
+            sv: State = (v, m.nodes[v].building and e.weight == 0)
             stats["edges_checked"] += 1
-            new_cost = cost[u] + weights[e.id]
-            improved = new_cost < cost.get(v, math.inf)
+            new_cost = cost[su] + weights[e.id]
+            old = cost.get(sv, math.inf)
+            improved = new_cost < old
             queued = False
             if improved:
-                if v == start:                       # cheaper way back to start: negative cycle
+                if sv == s0:                         # cheaper way back to start: negative cycle
                     return SearchResult(None, [], math.inf, weights, True, stats,
                                         note="Negative-weight cycle: no cheapest route exists.")
-                if v in cost:
+                if sv in cost:
                     stats["improvements"] += 1
-                cost[v] = new_cost
-                parent[v] = (u, e.id)
-                if v not in in_queue:
-                    times_queued[v] = times_queued.get(v, 0) + 1
-                    if times_queued[v] > limit:
+                cost[sv] = new_cost
+                parent[sv] = (su, e.id)
+                if sv not in in_queue:
+                    times_queued[sv] = times_queued.get(sv, 0) + 1
+                    if times_queued[sv] > limit:
                         return SearchResult(None, [], math.inf, weights, True, stats,
                                             note="Negative-weight cycle: no cheapest route exists.")
-                    if times_queued[v] > 1:
+                    if times_queued[sv] > 1:
                         stats["requeued"] += 1
-                    queue.append(v)
-                    in_queue.add(v)
+                    queue.append(sv)
+                    in_queue.add(sv)
                     queued = True
             if trace is not None:
-                trace.append(("check", u, v, e.id, new_cost, improved, queued))
+                trace.append(("check", u, v, e.id, new_cost, improved, queued, old))
 
-    if goal not in cost:
+    ends = [s for s in ((goal, False), (goal, True)) if s in cost]
+    if not ends:
         return SearchResult(None, [], math.inf, weights, True, stats)
+    end = min(ends, key=cost.__getitem__)
     # Walk the parent links back from the goal to rebuild the route.
-    path, edges = [goal], []
-    while path[-1] != start:
-        prev, eid = parent[path[-1]]
-        path.append(prev)
+    states, edges = [end], []
+    while states[-1] != s0:
+        prev, eid = parent[states[-1]]
+        states.append(prev)
         edges.append(eid)
-    path.reverse()
+    states.reverse()
     edges.reverse()
-    return SearchResult(path, edges, cost[goal], weights, True, stats)
+    return SearchResult([n for n, _ in states], edges, cost[end], weights, True, stats)
 
 
 # -------------------------------------------------------------------- GUI
@@ -172,20 +184,20 @@ class SearchAnimation:
         ev = self.trace[self.i]
         self.i += 1
         if ev[0] == "visit":
-            u = ev[1]
+            _, u, cost_u = ev
             self.queue.popleft()
             self.visited.add(u)
             self.current, self.edge = u, None
             self.message = (f"Take {names[u].name} off the front of the queue "
-                            f"(time {fmt_time(self.cost[u])}) and check its neighbours.")
+                            f"(time {fmt_time(cost_u)}) and check its neighbours.")
         else:
-            _, u, v, eid, new_cost, improved, queued = ev
-            old = self.cost.get(v, math.inf)
+            _, u, v, eid, new_cost, improved, queued, old = ev
             self.current, self.edge = u, (eid, improved)
             calc = f"{names[u].name} → {names[v].name}: {fmt_time(new_cost)}"
             old_txt = "∞ (not reached yet)" if old == math.inf else fmt_time(old)
             if improved:
-                self.cost[v] = new_cost
+                # A building can have two costs (came in by a door or not); show the lower.
+                self.cost[v] = min(self.cost.get(v, math.inf), new_cost)
                 self.parent_edge[v] = eid
                 if queued:
                     self.queue.append(v)
@@ -565,7 +577,7 @@ class RouteFinder(MapViewMixin, tk.Tk):
         names = self.map.nodes
         if r.path is None:
             msg = r.note or (f"No route from {names[self.start].name} to {names[self.goal].name}"
-                             " (routes can't pass through buildings).")
+                             " (routes can't jump between a building's doors for free).")
             self.summary.config(text=msg, foreground=ROUTE["goal"])
         else:
             route = " → ".join(names[n].name for n in r.path)
